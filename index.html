@@ -491,8 +491,11 @@ function restartAutosaveTimer(){
 
 const REVIEW_COL = '검수';
 const CATEGORICAL_MAX_UNIQUE = 20;
-const LEN_FILTER_COL = 'CONTENTS';      // 길이로 필터링할 컬럼
-const LEN_FILTER_KEY = '__CONTENTS_LEN__'; // filters 객체에서 쓰는 내부 키
+// 길이로 필터링할 대상 목록 (prep: 길이를 재기 전에 텍스트를 가공하는 함수)
+const LEN_FILTERS = [
+  { col:'CONTENTS',   key:'__CONTENTS_LEN__', label:'CONTENTS 길이',    prep: v => v },
+  { col:'한국어번역', key:'__KO_NOHASH_LEN__', label:'해시태그제거 길이', prep: v => stripHashtags(v) },
+];
 const RANGE_COLUMNS = ['PERCENTGE']; // 슬라이더 대신 최소~최대 범위 입력으로 필터링할 컬럼
 
 const fileInput = document.getElementById('fileInput');
@@ -649,10 +652,13 @@ function textLength(val, unit){
   if (unit === 'words') return t === '' ? 0 : t.split(/\s+/).length;
   return t.length;
 }
-function lenDataRange(unit){
+function lenOf(r, cfg, unit){
+  return textLength(cfg.prep(r[cfg.col]), unit);
+}
+function lenDataRange(cfg, unit){
   let mn = Infinity, mx = -Infinity;
   rows.forEach(r => {
-    const n = textLength(r[LEN_FILTER_COL], unit);
+    const n = lenOf(r, cfg, unit);
     if (n < mn) mn = n;
     if (n > mx) mx = n;
   });
@@ -746,17 +752,19 @@ function buildFilters(){
     filtersBody.appendChild(wrap);
   });
 
-  // ── CONTENTS 길이 필터 ──
-  if (headers.includes(LEN_FILTER_COL)){
+  // ── 길이 필터 (CONTENTS / 해시태그제거) ──
+  LEN_FILTERS.forEach(cfg => {
+    if (!headers.includes(cfg.col)) return;
+    {
     const wrap = document.createElement('div');
     wrap.className = 'filter-col';
     const label = document.createElement('div');
     label.className = 'col-name';
-    label.textContent = LEN_FILTER_COL + ' 길이';
+    label.textContent = cfg.label;
     wrap.appendChild(label);
 
-    const [dMin, dMax] = lenDataRange('chars');
-    const f = filters[LEN_FILTER_KEY] = { type:'len', unit:'chars', min:dMin, max:dMax, dataMin:dMin, dataMax:dMax };
+    const [dMin, dMax] = lenDataRange(cfg, 'chars');
+    const f = filters[cfg.key] = { type:'len', unit:'chars', min:dMin, max:dMax, dataMin:dMin, dataMax:dMax };
 
     const unitSel = document.createElement('select');
     unitSel.className = 'text-filter';
@@ -789,7 +797,7 @@ function buildFilters(){
     });
     unitSel.addEventListener('change', () => {
       f.unit = unitSel.value;
-      const [a, b] = lenDataRange(f.unit);
+      const [a, b] = lenDataRange(cfg, f.unit);
       f.dataMin = a; f.dataMax = b; f.min = a; f.max = b;
       minInput.value = a; maxInput.value = b;
       setHint();
@@ -803,7 +811,8 @@ function buildFilters(){
     wrap.appendChild(rangeWrap);
     wrap.appendChild(hint);
     filtersBody.appendChild(wrap);
-  }
+    }
+  });
 }
 
 function resetFilters(){
@@ -842,10 +851,11 @@ function applyFilters(){
       }
     }
     if (ok){
-      const lf = filters[LEN_FILTER_KEY];
-      if (lf){
-        const n = textLength(r[LEN_FILTER_COL], lf.unit);
-        if (n < lf.min || n > lf.max) ok = false;
+      for (const cfg of LEN_FILTERS){
+        const lf = filters[cfg.key];
+        if (!lf) continue;
+        const n = lenOf(r, cfg, lf.unit);
+        if (n < lf.min || n > lf.max) { ok = false; break; }
       }
     }
     if (ok) filteredIdx.push(i);
@@ -888,6 +898,11 @@ function render(){
       html += `<div class="primary-text ${f==='한국어번역'?'translation':''}">
         <span class="field-label">${f}</span>${highlightMatches(r[f], textFilterQuery(f))}
       </div>`;
+      if (f === '한국어번역'){
+        html += `<div class="primary-text translation">
+          <span class="field-label">해시태그제거</span>${highlightMatches(stripHashtags(r[f]), textFilterQuery(f)) || '—'}
+        </div>`;
+      }
     }
   });
 
@@ -1103,6 +1118,17 @@ function escapeRegExp(str){
 // 이스케이프된 문자열(&amp; 등)이 아닌 "원본" 기준으로 분리한 뒤 각 조각을 escape하므로
 // 'amp', 'lt', 'quot' 같은 검색어가 HTML 엔티티를 깨뜨리지 않는다.
 // 필터링(applyFilters)과 동일하게 대소문자 무시, 공백 포함 그대로 매칭한다.
+// 한국어번역에서 해시태그(#단어) 제거 → 남는 공백/빈 줄 정리
+function stripHashtags(rawText){
+  return String(rawText ?? '')
+    .replace(/#[^\s#]+/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function highlightMatches(rawText, query){
   const text = String(rawText ?? '');
   const q = (query ?? '').toString();
