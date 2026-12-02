@@ -693,10 +693,11 @@ function buildFilters(){
 
       const sel = document.createElement('select');
       sel.className = 'text-filter';
+      filters[col].selectEl = sel;
 
       const allOpt = document.createElement('option');
       allOpt.value = '';
-      allOpt.textContent = `(전체) · ${values.length}`;
+      allOpt.dataset.all = '1';
       sel.appendChild(allOpt);
 
       Array.from(counts.keys())
@@ -704,9 +705,11 @@ function buildFilters(){
         .forEach(v => {
           const opt = document.createElement('option');
           opt.value = v === '' ? EMPTY_KEY : v;
-          opt.textContent = `${v === '' ? '(빈값)' : v} · ${counts.get(v)}`;
+          opt.dataset.val = v;
+          opt.dataset.label = v === '' ? '(빈값)' : v;
           sel.appendChild(opt);
         });
+      updateDropdownCounts(); // 숫자는 '미검수' 행 기준
 
       sel.addEventListener('change', () => {
         filters[col].value = sel.value === '' ? null
@@ -1116,7 +1119,28 @@ function updatePreviewPanel(r){
   }
 })();
 
+// 드롭다운 옆 숫자: 전체 파일 기준 '미검수' 행 수 (검수할 때마다 갱신)
+function updateDropdownCounts(){
+  DROPDOWN_COLUMNS.forEach(col => {
+    const f = filters[col];
+    if (!f || f.type !== 'select' || !f.selectEl) return;
+    const counts = new Map();
+    let total = 0;
+    rows.forEach(r => {
+      if ((r[REVIEW_COL] ?? '').toString().trim() !== '') return; // 검수 완료 행 제외
+      const v = (r[col] ?? '').toString().trim();
+      counts.set(v, (counts.get(v) || 0) + 1);
+      total++;
+    });
+    Array.from(f.selectEl.options).forEach(opt => {
+      if (opt.dataset.all === '1') opt.textContent = `(전체) · 미검수 ${total}`;
+      else opt.textContent = `${opt.dataset.label} · ${counts.get(opt.dataset.val) || 0}`;
+    });
+  });
+}
+
 function updateStats(){
+  updateDropdownCounts();
   const total = filteredIdx.length;
   let pass = 0, exclude = 0;
   filteredIdx.forEach(i => {
