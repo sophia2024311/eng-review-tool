@@ -462,7 +462,7 @@
 <script>
 let headers = [];
 let rows = [];          // array of row objects (mutated in place)
-let filters = {};        // colName -> {type:'cat', selected:Set} | {type:'text', query:string}
+let filters = {};        // colName -> {type:'cat', selected:Set} | {type:'text', query:string} | {type:'select', value:string|null}
 let filteredIdx = [];    // indices into rows matching current filters
 let pointer = 0;         // index into filteredIdx
 let history = [];        // stack of pointer positions that were just decided, for "이전 검수행으로" navigation
@@ -497,6 +497,7 @@ const LEN_FILTERS = [
   { col:'한국어번역', key:'__KO_NOHASH_LEN__', label:'해시태그제거 길이', prep: v => stripHashtags(v) },
 ];
 const RANGE_COLUMNS = ['PERCENTGE']; // 슬라이더 대신 최소~최대 범위 입력으로 필터링할 컬럼
+const DROPDOWN_COLUMNS = ['SLTA_NM']; // 드롭다운(단일 선택)으로 필터링할 컬럼
 
 const fileInput = document.getElementById('fileInput');
 const emptyState = document.getElementById('emptyState');
@@ -673,6 +674,7 @@ function buildFilters(){
     const uniqueVals = Array.from(new Set(values));
     const isCategorical = uniqueVals.length <= CATEGORICAL_MAX_UNIQUE;
     const isRange = RANGE_COLUMNS.includes(col);
+    const isDropdown = DROPDOWN_COLUMNS.includes(col);
 
     const wrap = document.createElement('div');
     wrap.className = 'filter-col';
@@ -681,7 +683,41 @@ function buildFilters(){
     label.textContent = col;
     wrap.appendChild(label);
 
-    if (isRange){
+    if (isDropdown){
+      // 값별 행 수 집계
+      const counts = new Map();
+      values.forEach(v => counts.set(v, (counts.get(v) || 0) + 1));
+      const EMPTY_KEY = '__EMPTY__';
+
+      filters[col] = { type:'select', value:null }; // null = 전체
+
+      const sel = document.createElement('select');
+      sel.className = 'text-filter';
+
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = `(전체) · ${values.length}`;
+      sel.appendChild(allOpt);
+
+      Array.from(counts.keys())
+        .sort((a, b) => a.localeCompare(b, 'ko'))
+        .forEach(v => {
+          const opt = document.createElement('option');
+          opt.value = v === '' ? EMPTY_KEY : v;
+          opt.textContent = `${v === '' ? '(빈값)' : v} · ${counts.get(v)}`;
+          sel.appendChild(opt);
+        });
+
+      sel.addEventListener('change', () => {
+        filters[col].value = sel.value === '' ? null
+                           : sel.value === EMPTY_KEY ? ''
+                           : sel.value;
+        pointer = 0;
+        history = [];
+        applyFilters(); render();
+      });
+      wrap.appendChild(sel);
+    } else if (isRange){
       const nums = values.map(v => parseFloat(v)).filter(v => !isNaN(v));
       const dataMin = nums.length ? Math.min(...nums) : 0;
       const dataMax = nums.length ? Math.max(...nums) : 0;
@@ -817,12 +853,15 @@ function buildFilters(){
 
 function resetFilters(){
   headers.forEach(col => {
+    if (!filters[col]) return;
     if (filters[col].type === 'cat'){
       const values = rows.map(r => (r[col] ?? '').toString().trim());
       filters[col].selected = new Set(Array.from(new Set(values)));
     } else if (filters[col].type === 'range'){
       filters[col].min = filters[col].dataMin;
       filters[col].max = filters[col].dataMax;
+    } else if (filters[col].type === 'select'){
+      filters[col].value = null;
     } else {
       filters[col].query = '';
     }
@@ -841,7 +880,9 @@ function applyFilters(){
       const f = filters[col];
       if (!f) continue;
       const val = (r[col] ?? '').toString().trim();
-      if (f.type === 'cat'){
+      if (f.type === 'select'){
+        if (f.value !== null && val !== f.value) { ok = false; break; }
+      } else if (f.type === 'cat'){
         if (!f.selected.has(val)) { ok = false; break; }
       } else if (f.type === 'range'){
         const num = parseFloat(val);
@@ -1530,7 +1571,7 @@ downloadBtn.addEventListener('click', () => { performSave(false); });
 
 document.addEventListener('keydown', (e) => {
   if (mainArea.style.display === 'none') return;
-  if (['INPUT','TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return;
   if (e.key === 'ArrowLeft'){ e.preventDefault(); decide('통과'); }
   else if (e.key === 'ArrowRight'){ e.preventDefault(); decide('제외'); }
   else if (e.key === 'ArrowUp'){ e.preventDefault(); goPrev(); }
